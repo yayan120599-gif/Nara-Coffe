@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    
+    <!-- KONFIGURASI VIEWPORT KHUSUS IPHONE/MOBILE APP -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    
+    <title>Nara Coffee POS (Realtime)</title>
+    <meta name="description" content="Aplikasi Kasir Berbasis Web untuk Nara Coffee dengan Firebase">
+
+    <!-- KONFIGURASI IOS & ANDROID -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Nara Coffee">
+    <link rel="apple-touch-icon" href="https://cdn-icons-png.flaticon.com/512/751/751621.png">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="theme-color" content="#451a03">
+    <link rel="icon" type="image/png" href="https://cdn-icons-png.flaticon.com/512/751/751621.png">
+    
+    <!-- MANIFEST (Base64 agar single file) -->
+    <link rel="manifest" href='data:application/manifest+json;base64,ewogICAgIm5hbWUiOiAiTmFyYSBDb2ZmZWUgUE9TIiwKICAgICJzaG9ydF9uYW1lIjogIk5hcmEgQ29mZmVlIiwKICAgICJzdGFydF91cmwiOiAiLiIsCiAgICAiZGlzcGxheSI6ICJzdGFuZGFsb25lIiwKICAgICJiYWNrZ3JvdW5kX2NvbG9yIjogIiNmZmZmZmYiLAogICAgInRoZW1lX2NvbG9yIjogIiM0NTFhMDMiLAogICAgImljb25zIjogWwogICAgICAgIHsKICAgICAgICAgICAgInNyYyI6ICJodHRwczovL2Nkbi1pY29ucy1wbmcuZmxhdGljb24uY29tLzUxMi83NTEvNzUxNjIxLnBuZyIsCiAgICAgICAgICAgICJzaXplcyI6ICI1MTJ4NTEyIiwKICAgICAgICAgICAgInR5cGUiOiAiaW1hZ2UvcG5nIgogICAgICAgIH0KICAgIF0KfQ=='>
+
+    <!-- LIBRARY EKSTERNAL -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- SheetJS dengan Style Support untuk Border Excel -->
+    <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
+
+    <!-- FIREBASE SDK (Module) -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAnalytics } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-analytics.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, setDoc, updateDoc, collection, addDoc, onSnapshot, query, orderBy } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Gunakan konfigurasi dari environment jika tersedia, jika tidak gunakan fallback user
+        const firebaseConfig = typeof __firebase_config !== 'undefined' 
+            ? JSON.parse(__firebase_config) 
+            : {
+                apiKey: "AIzaSyAP16ZSg1xwQcEF3uyW8jBjucezv3DQbfI",
+                authDomain: "kasir-7be05.firebaseapp.com",
+                databaseURL: "https://kasir-7be05-default-rtdb.asia-southeast1.firebasedatabase.app",
+                projectId: "kasir-7be05",
+                storageBucket: "kasir-7be05.firebasestorage.app",
+                messagingSenderId: "577605744300",
+                appId: "1:577605744300:web:a49c3e5a0404f57c375109",
+                measurementId: "G-3JCCB3HKG0"
+            };
+        
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'kasir-7be05';
+
+        // Ekspos ke global window untuk diakses script biasa
+        window.db = db;
+        window.auth = auth;
+        window.appId = appId;
+        window.doc = doc;
+        window.setDoc = setDoc;
+        window.collection = collection;
+        window.addDoc = addDoc;
+        window.updateDoc = updateDoc;
+        window.onSnapshot = onSnapshot;
+
+        const statusIndicator = document.getElementById('connection-status');
+        
+        const initAuth = async () => {
+            try {
+                // RULE 3: Auth Before Queries. Dahulukan signInAnonymously jika token bermasalah
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    try {
+                        await signInWithCustomToken(auth, __initial_auth_token);
+                    } catch (e) {
+                        console.warn("Custom token failed, falling back to anonymous", e);
+                        await signInAnonymously(auth);
+                    }
+                } else {
+                    await signInAnonymously(auth);
+                }
+            } catch (error) {
+                console.error("Auth Final Error:", error);
+                if(statusIndicator) statusIndicator.innerHTML = '<i class="fa-solid fa-triangle-exclamation text-amber-500"></i> Auth Error';
+            }
+        };
+
+        onAuthStateChanged(auth, (user) => {
+            if (user) {
+                console.log("Connected as:", user.uid);
+                if(statusIndicator) {
+                    statusIndicator.innerHTML = '<i class="fa-solid fa-wifi text-green-400"></i> Online';
+                }
+                // Setup listeners setelah user terautentikasi (RULE 3)
+                if (window.setupRealtimeListeners) {
+                    window.setupRealtimeListeners(user);
+                }
+            } else {
+                if(statusIndicator) statusIndicator.innerHTML = '<i class="fa-solid fa-wifi text-red-400"></i> Offline';
+            }
+        });
+
+        initAuth();
+    </script>
+    
+    <style>
+        body { 
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overscroll-behavior-y: none;
+            padding-top: env(safe-area-inset-top);
+            padding-bottom: env(safe-area-inset-bottom);
+            padding-left: env(safe-area-inset-left);
+            padding-right: env(safe-area-inset-right);
+            -webkit-tap-highlight-color: transparent;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+        input {
+            -webkit-user-select: text;
+            user-select: text;
+            font-size: 16px !important;
+        }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .overflow-y-auto { -webkit-overflow-scrolling: touch; }
+        
+        .loader {
+            border: 3px solid #f3f3f3;
+            border-radius: 50%;
+            border-top: 3px solid #78350f;
+            width: 20px;
+            height: 20px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        @media print {
+            body * { visibility: hidden; }
+            #modal-struk:not(.hidden), #modal-struk:not(.hidden) * { visibility: visible !important; }
+            #modal-struk:not(.hidden) { position: absolute; left: 0; top: 0; width: 100%; }
+            .no-print { display: none !important; }
+        }
+    </style>
+</head>
+<body class="bg-stone-100 min-h-screen flex items-center justify-center p-4">
+
+    <div id="loading-overlay" class="fixed inset-0 bg-white/80 z-[100] flex flex-col items-center justify-center hidden">
+        <div class="loader w-10 h-10 mb-2 border-4 border-t-amber-900"></div>
+        <p class="text-xs font-bold text-amber-900 animate-pulse">Menghubungkan ke Database...</p>
+    </div>
+
+    <!-- LOGIN -->
+    <div id="login-container" class="bg-white w-full max-w-sm rounded-3xl shadow-2xl overflow-hidden border border-stone-200 p-8 flex flex-col justify-center items-center">
+        <div class="text-center mb-8">
+            <div class="w-16 h-16 bg-amber-900 rounded-full flex items-center justify-center mx-auto mb-4 text-white text-2xl">
+                <i class="fa-solid fa-mug-hot"></i>
+            </div>
+            <h1 class="text-2xl font-black tracking-widest text-amber-900">NARA COFFEE</h1>
+            <div id="connection-status" class="mt-2 text-[10px] font-bold text-stone-400 flex items-center justify-center gap-1">
+                <i class="fa-solid fa-circle-notch fa-spin"></i> Connecting...
+            </div>
+        </div>
+        <div class="w-full space-y-4">
+            <input type="text" id="login-user" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-4 py-3 font-bold" placeholder="Username">
+            <input type="password" id="login-pass" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-4 py-3 font-bold" placeholder="Password">
+            <button onclick="cekLogin()" class="w-full py-3 bg-amber-900 text-white font-bold rounded-xl shadow-lg">LOGIN</button>
+            <p id="login-error" class="text-center text-xs text-red-500 font-bold hidden">Username atau Password Salah!</p>
+        </div>
+    </div>
+
+    <!-- MAIN APP -->
+    <div id="main-app" style="display: none;" class="bg-white w-full max-w-md rounded-3xl shadow-2xl overflow-hidden border border-stone-200 relative">
+        <div class="bg-amber-900 p-6 text-white text-center">
+            <h1 class="text-2xl font-black tracking-widest">NARA COFFEE</h1>
+            <div class="grid grid-cols-4 gap-2 mt-4">
+                <button onclick="bukaModalStok()" class="p-2 bg-amber-800/50 rounded-xl"><i class="fa-solid fa-boxes-stacked"></i><p class="text-[8px]">STOK</p></button>
+                <button onclick="bukaModalRiwayat()" class="p-2 bg-amber-800/50 rounded-xl"><i class="fa-solid fa-clock-rotate-left"></i><p class="text-[8px]">RIWAYAT</p></button>
+                <button onclick="alert('Sinkronisasi cloud aktif')" class="p-2 bg-amber-800/50 rounded-xl"><i class="fa-solid fa-cloud"></i><p class="text-[8px]">CLOUD</p></button>
+                <button onclick="logout()" class="p-2 bg-red-900/50 rounded-xl"><i class="fa-solid fa-right-from-bracket"></i><p class="text-[8px]">KELUAR</p></button>
+            </div>
+        </div>
+
+        <div id="menu-container" class="h-80 overflow-y-auto p-5 space-y-3 bg-stone-50 no-scrollbar">
+            <div class="flex flex-col items-center justify-center h-full text-stone-400 gap-2">
+                <div class="loader"></div>
+                <p class="text-xs">Memuat Menu...</p>
+            </div>
+        </div>
+
+        <div class="p-6 bg-white border-t border-stone-100">
+            <div class="flex justify-between items-end mb-6">
+                <div>
+                    <p class="text-stone-400 text-xs font-bold">Total Tagihan</p>
+                    <span id="display-total" class="text-3xl font-black text-stone-800">Rp 0</span>
+                </div>
+                <p id="item-count" class="text-stone-400 text-xs font-bold">0 Item</p>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <button onclick="resetTransaksi()" class="py-4 border rounded-2xl font-bold">Reset</button>
+                <button onclick="bukaModalBayar()" class="py-4 bg-amber-900 text-white rounded-2xl font-bold">Bayar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODALS (Sama seperti sebelumnya namun dengan perbaikan ID selektor) -->
+    <div id="modal-bayar" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50">
+        <div class="bg-white w-full max-w-sm rounded-3xl p-6 shadow-2xl">
+            <h2 class="text-xl font-bold mb-4">Pembayaran</h2>
+            <p id="total-modal" class="text-2xl font-black text-amber-900 mb-4">Rp 0</p>
+            <input type="number" id="input-tunai" class="w-full bg-stone-100 p-4 rounded-xl text-xl font-bold mb-4" placeholder="Tunai">
+            <div class="flex gap-3">
+                <button onclick="tutupModalBayar()" class="flex-1 py-3">Batal</button>
+                <button onclick="prosesTransaksi()" class="flex-1 py-3 bg-amber-900 text-white rounded-xl">Proses</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-stok" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50">
+        <div class="bg-white w-full max-w-sm rounded-3xl p-6 h-[70vh] flex flex-col">
+            <h2 class="text-xl font-bold mb-4">Stok</h2>
+            <div id="list-stok" class="flex-1 overflow-y-auto space-y-2"></div>
+            <button onclick="simpanStok()" id="btn-simpan-stok" class="w-full py-3 bg-amber-900 text-white font-bold rounded-xl mt-4">Simpan</button>
+            <button onclick="tutupModalStok()" class="w-full py-2 text-stone-400 text-xs">Tutup</button>
+        </div>
+    </div>
+
+    <div id="modal-riwayat" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50">
+        <div class="bg-white w-full max-w-sm rounded-3xl p-6 h-[70vh] flex flex-col">
+            <h2 class="text-xl font-bold mb-4">Riwayat</h2>
+            <div id="list-riwayat" class="flex-1 overflow-y-auto space-y-2"></div>
+            <button onclick="tutupModalRiwayat()" class="w-full py-3 bg-stone-100 rounded-xl mt-4">Tutup</button>
+        </div>
+    </div>
+
+    <!-- STRUK -->
+    <div id="modal-struk" class="fixed inset-0 bg-white hidden flex-col items-center p-6 overflow-y-auto z-[60]">
+        <div id="receipt-content" class="w-full max-w-[300px] border border-dashed p-4 font-mono text-xs">
+            <div class="text-center">
+                <h2 class="font-bold">NARA COFFEE</h2>
+                <p id="struk-waktu"></p>
+                <hr class="my-2 border-dashed">
+            </div>
+            <div id="struk-items" class="space-y-1"></div>
+            <hr class="my-2 border-dashed">
+            <div class="flex justify-between font-bold"><span>TOTAL</span><span id="struk-total"></span></div>
+            <div class="flex justify-between"><span>TUNAI</span><span id="struk-tunai"></span></div>
+            <div class="flex justify-between"><span>KEMBALI</span><span id="struk-kembali"></span></div>
+        </div>
+        <button onclick="window.print()" class="mt-4 bg-stone-800 text-white px-6 py-2 rounded-xl no-print">Cetak</button>
+        <button onclick="location.reload()" class="mt-2 text-stone-400 no-print">Selesai</button>
+    </div>
+
+    <script>
+        // LOGIN LOGIC
+        const CRED_U = "QWRtaW5pc3RyYXRpb24=";
+        const CRED_P = "QWRtaW5pc3RyYXRpb24xMjM=";
+
+        if (localStorage.getItem('nara_is_logged_in') === 'true') {
+            document.getElementById('login-container').style.display = 'none';
+            document.getElementById('main-app').style.display = 'block';
+        }
+
+        function cekLogin() {
+            const u = document.getElementById('login-user').value;
+            const p = document.getElementById('login-pass').value;
+            if (btoa(u) === CRED_U && btoa(p) === CRED_P) {
+                localStorage.setItem('nara_is_logged_in', 'true');
+                location.reload();
+            } else {
+                document.getElementById('login-error').classList.remove('hidden');
+            }
+        }
+
+        function logout() {
+            localStorage.removeItem('nara_is_logged_in');
+            location.reload();
+        }
+
+        // APP LOGIC
+        let menuNara = [];
+        let riwayatTransaksi = [];
+        let keranjang = [];
+        let totalGlobal = 0;
+
+        const formatRupiah = (n) => "Rp " + n.toLocaleString('id-ID');
+
+        window.setupRealtimeListeners = (user) => {
+            const menuRef = window.doc(window.db, 'artifacts', window.appId, 'public', 'data', 'menu_data', 'main_list');
+            window.onSnapshot(menuRef, (snap) => {
+                if (snap.exists()) {
+                    menuNara = snap.data().items || [];
+                } else {
+                    const def = [
+                        { id: 1, nama: "Es Kopi Nara", harga: 13000, stok: 20 },
+                        { id: 2, nama: "Es Kopi Aren", harga: 13000, stok: 20 },
+                        { id: 3, nama: "Thai Tea", harga: 13000, stok: 15 }
+                    ];
+                    window.setDoc(menuRef, { items: def });
+                    menuNara = def;
+                }
+                renderMenu();
+            });
+
+            const trxRef = window.collection(window.db, 'artifacts', window.appId, 'public', 'data', 'transactions');
+            window.onSnapshot(trxRef, (snap) => {
+                const arr = [];
+                snap.forEach(d => arr.push(d.data()));
+                riwayatTransaksi = arr.sort((a, b) => b.id - a.id);
+            });
+        };
+
+        function renderMenu() {
+            const container = document.getElementById('menu-container');
+            container.innerHTML = '';
+            menuNara.forEach(item => {
+                const inCart = keranjang.find(k => k.id === item.id);
+                const qty = inCart ? inCart.qty : 0;
+                const isHabis = item.stok <= 0;
+                
+                container.innerHTML += `
+                    <div class="bg-white p-4 rounded-2xl flex justify-between items-center border ${qty > 0 ? 'border-amber-500' : 'border-stone-100'} ${isHabis ? 'opacity-50' : ''}">
+                        <div>
+                            <p class="font-bold text-stone-800">${item.nama}</p>
+                            <p class="text-xs text-amber-700 font-bold">${formatRupiah(item.harga)}</p>
+                            <p class="text-[9px] text-stone-400">Stok: ${item.stok - qty}</p>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            ${qty > 0 ? `<button onclick="kurang(${item.id})" class="w-8 h-8 bg-stone-100 rounded-full">-</button><span>${qty}</span>` : ''}
+                            <button onclick="tambah(${item.id})" class="w-8 h-8 bg-amber-100 rounded-full" ${isHabis ? 'disabled' : ''}>+</button>
+                        </div>
+                    </div>
+                `;
+            });
+            totalGlobal = keranjang.reduce((s, i) => s + (i.harga * i.qty), 0);
+            document.getElementById('display-total').innerText = formatRupiah(totalGlobal);
+            document.getElementById('item-count').innerText = keranjang.length + " Item";
+        }
+
+        function tambah(id) {
+            const it = menuNara.find(m => m.id === id);
+            const ic = keranjang.find(k => k.id === id);
+            if ((ic ? ic.qty : 0) >= it.stok) return alert("Stok habis!");
+            if (ic) ic.qty++; else keranjang.push({...it, qty: 1});
+            renderMenu();
+        }
+
+        function kurang(id) {
+            const ic = keranjang.find(k => k.id === id);
+            if (ic) {
+                ic.qty--;
+                if (ic.qty === 0) keranjang = keranjang.filter(k => k.id !== id);
+            }
+            renderMenu();
+        }
+
+        function resetTransaksi() { keranjang = []; renderMenu(); }
+
+        function bukaModalBayar() {
+            if (totalGlobal === 0) return;
+            document.getElementById('total-modal').innerText = formatRupiah(totalGlobal);
+            document.getElementById('modal-bayar').classList.remove('hidden');
+            document.getElementById('modal-bayar').classList.add('flex');
+        }
+
+        function tutupModalBayar() { 
+            document.getElementById('modal-bayar').classList.add('hidden'); 
+        }
+
+        async function prosesTransaksi() {
+            const tunai = parseInt(document.getElementById('input-tunai').value);
+            if (!tunai || tunai < totalGlobal) return alert("Tunai kurang!");
+            
+            try {
+                const id = Date.now();
+                const items = [...keranjang];
+                const updatedMenu = menuNara.map(m => {
+                    const b = keranjang.find(k => k.id === m.id);
+                    return b ? {...m, stok: m.stok - b.qty} : m;
+                });
+
+                const menuRef = window.doc(window.db, 'artifacts', window.appId, 'public', 'data', 'menu_data', 'main_list');
+                await window.updateDoc(menuRef, { items: updatedMenu });
+
+                const trxRef = window.collection(window.db, 'artifacts', window.appId, 'public', 'data', 'transactions');
+                await window.addDoc(trxRef, {
+                    id, items, total: totalGlobal, tunai, kembali: tunai - totalGlobal,
+                    tanggal: new Date().toLocaleString('id-ID')
+                });
+
+                // Render Struk
+                document.getElementById('struk-waktu').innerText = new Date().toLocaleString();
+                document.getElementById('struk-items').innerHTML = items.map(i => `<div class="flex justify-between"><span>${i.nama} x${i.qty}</span><span>${formatRupiah(i.harga*i.qty)}</span></div>`).join('');
+                document.getElementById('struk-total').innerText = formatRupiah(totalGlobal);
+                document.getElementById('struk-tunai').innerText = formatRupiah(tunai);
+                document.getElementById('struk-kembali').innerText = formatRupiah(tunai - totalGlobal);
+                
+                document.getElementById('modal-struk').classList.remove('hidden');
+                document.getElementById('modal-struk').classList.add('flex');
+            } catch (e) {
+                alert("Gagal: " + e.message);
+            }
+        }
+
+        function bukaModalStok() {
+            const c = document.getElementById('list-stok');
+            c.innerHTML = menuNara.map((m, i) => `
+                <div class="flex justify-between items-center p-2 bg-stone-50 rounded-lg">
+                    <span class="text-xs font-bold">${m.nama}</span>
+                    <input type="number" value="${m.stok}" onchange="menuNara[${i}].stok = parseInt(this.value)" class="w-16 p-1 border rounded">
+                </div>
+            `).join('');
+            document.getElementById('modal-stok').classList.remove('hidden');
+            document.getElementById('modal-stok').classList.add('flex');
+        }
+
+        function tutupModalStok() { document.getElementById('modal-stok').classList.add('hidden'); }
+
+        async function simpanStok() {
+            const menuRef = window.doc(window.db, 'artifacts', window.appId, 'public', 'data', 'menu_data', 'main_list');
+            await window.updateDoc(menuRef, { items: menuNara });
+            tutupModalStok();
+        }
+
+        function bukaModalRiwayat() {
+            const c = document.getElementById('list-riwayat');
+            c.innerHTML = riwayatTransaksi.map(t => `
+                <div class="p-2 border-b text-[10px]">
+                    <p class="font-bold">${t.tanggal}</p>
+                    <p>${formatRupiah(t.total)}</p>
+                </div>
+            `).join('');
+            document.getElementById('modal-riwayat').classList.remove('hidden');
+            document.getElementById('modal-riwayat').classList.add('flex');
+        }
+
+        function tutupModalRiwayat() { document.getElementById('modal-riwayat').classList.add('hidden'); }
+    </script>
+</body>
+</html>
